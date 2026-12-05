@@ -34,7 +34,8 @@ function crop_or_pad(
         # Use target_size for oversized axes, keep current_size for the rest
         crop_size = ntuple(i -> size_diff[i] > 0 ? target_size[i] : current_size[i], ndim)
 
-        crop_mi(img, crop_beg, crop_size, interpolator)
+        # MedImages.crop_mi, not the array helper of the same name in Augmentations/Utils.jl
+        MedImages.crop_mi(img, crop_beg, crop_size, interpolator)
     else
         img
     end
@@ -45,7 +46,7 @@ function crop_or_pad(
 
     pad_beg = ntuple(i -> max(0, floor(Int, pad_diff[i] / 2)), ndim)
     pad_end = ntuple(i -> pad_diff[i] - pad_beg[i], ndim)
-    return pad_mi(cropped, pad_beg, pad_end, pad_val, interpolator)
+    return MedImages.pad_mi(cropped, pad_beg, pad_end, pad_val, interpolator)
 end
 
 # ────────────────────────────────────────────────────────────

@@ -49,7 +49,7 @@ end
 function dilate!(output, input, struct_element)
 
     backend = get_backend(input)
-    kernel! = dilate_kernel!(backend)
+    kernel! = dilate_kernel(backend)
     kernel!(output, input, struct_element, ndrange=size(output))
 
     return output
