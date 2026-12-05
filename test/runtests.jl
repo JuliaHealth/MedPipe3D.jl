@@ -3,8 +3,9 @@ ENV["MEDPIPE_USE_GPU"] = "true"
 using Test
 using LinearAlgebra
 using JLD2
-using MedImages
+# dependencies.jl first: it loads Wandb (PythonCall) before MedImages (PyCall)
 include("../src/dependencies.jl")
+using MedImages
 include("../src/utils/model_utils.jl")
 include("../src/Configuration/configuration.jl")
 include("../src/utils/img_utils.jl")

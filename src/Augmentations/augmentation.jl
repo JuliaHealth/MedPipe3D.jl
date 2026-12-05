@@ -2,7 +2,7 @@
 include("./Utils.jl")
 include("./Spatial_metadata_change.jl")
 include("./Resample_to_target.jl")
-using Random, Statistics, CUDA, KernelAbstractions, Distributions, Interpolations, ImageFiltering
+using Random, Statistics, CUDA, KernelAbstractions, Distributions, Interpolations
 
 
 
