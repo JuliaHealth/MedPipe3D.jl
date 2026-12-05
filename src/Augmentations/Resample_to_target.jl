@@ -18,5 +18,3 @@ function resample_to_spacing(image, target_spacing::Tuple, interpolator_enum)
         return image
     end
 end
-
-export resample_to_spacing

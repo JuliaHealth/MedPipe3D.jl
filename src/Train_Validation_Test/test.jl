@@ -45,7 +45,10 @@ function evaluate_test_set_test(test_groups, h5, model, tstate, config)
 
 	for test_group in test_groups
 		# 1. Fetch data and ground truth labels
-		test_data, test_label, attributes = fetch_and_preprocess_data([test_group], h5, config)
+		test_data, test_label, _ = fetch_and_preprocess_data([test_group], h5, config)
+		# metadata of the first image channel: source file and spatial metadata
+		meta_group = h5[test_group*"/images/metadata"]
+		attributes = read_metadata(meta_group[first(sort!(collect(keys(meta_group)), by = _meta_sort_key))])
 
 		# 2. Run patch-based inference (handles spatial slicing and reconstruction)
 		# If invertible TTA is enabled, this returns both mean and std volumes.
@@ -300,10 +303,13 @@ function recreate_image_from_patches_test(
 
 	# Crop spatial dims back to the original unpadded size.
 	# dim 4 (c_out) and dim 5 (batch) are never cropped — they are already correct.
+	# divide_into_patches_test pads through crop_or_pad, which centres the volume:
+	# floor(pad / 2) voxels go in front of it, so the crop starts after them.
+	off = ntuple(i -> (padded_size[i] - original_size[i]) ÷ 2, 3)
 	final_image = reconstructed[
-		1:original_size[1],
-		1:original_size[2],
-		1:original_size[3],
+		(off[1]+1):(off[1]+original_size[1]),
+		(off[2]+1):(off[2]+original_size[2]),
+		(off[3]+1):(off[3]+original_size[3]),
 		:,  # all C_out class logits
 		:,  # all batch elements
 	]

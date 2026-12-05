@@ -73,6 +73,14 @@ function get_batch_with_classes(group_paths, h5::HDF5.File, config::Dict)
 		GC.gc()
 	end
 
+	# Class labels of the batch: the class groups from the metadata, or [1] for
+	# binary segmentation without a class JSON.
+	if get(config["learning"], "class_JSON_path", false) != false
+		push!(class_labels, get_class_labels(group_paths, h5, config))
+	else
+		class_labels = [1]
+	end
+
 	# Find max dimensions for padding
 	max_w = maximum(size(img, 1) for img in images)
 	max_h = maximum(size(img, 2) for img in images)
@@ -136,7 +144,14 @@ function get_patch_batch_with_classes(group_paths::Vector, h5::HDF5.File, config
 		image_data = read(h5[path*"/images/data"])
 		label_data = read(h5[path*"/masks/data"])
 
-		# ... [Class index logic same as above] ...
+		# Multiply the label by the class index when a class JSON is configured
+		if get(config["learning"], "class_JSON_path", false) != false
+			class_idx_name = get_class_labels([path], h5, config)
+			class_idx, _ = split(only(keys(class_idx_name)), "_")
+			class_idx = parse(Int, class_idx)
+			label_data .= label_data .* class_idx
+			push!(class_labels, class_idx)
+		end
 
 		channel_images, channel_labels = [], []
 		for channel in axes(image_data, 4)
@@ -156,6 +171,9 @@ function get_patch_batch_with_classes(group_paths::Vector, h5::HDF5.File, config
 		label_data = nothing
 		GC.gc()
 	end
+
+	# Binary segmentation without a class JSON
+	isempty(class_labels) && (class_labels = [1])
 
 	images_tensor = cat(images..., dims = 5)
 	labels_tensor = cat(labels..., dims = 5)

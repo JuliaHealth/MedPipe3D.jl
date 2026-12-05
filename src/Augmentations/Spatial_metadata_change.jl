@@ -7,5 +7,3 @@ function spatial_metadata_change(image, new_spacing, new_origin, new_direction)
     # For now, return a simple placeholder
     return (spacing=new_spacing, origin=new_origin, direction=new_direction)
 end
-
-export spatial_metadata_change

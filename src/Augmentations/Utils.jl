@@ -33,7 +33,9 @@ Convert processed array back to original type.
 function union_check_output(original, processed::Array{Float32, 3})
     # Check if MedImage type exists and original is an instance of it
     if @isdefined(MedImage) && original isa MedImage
-        return MedImage(processed, original.spacing, original.origin, original.direction)
+        # MedImage has no (voxels, spacing, origin, direction) constructor; keep
+        # every field of the original and replace the voxels
+        return MedImages.update_voxel_data(original, processed)
     else
         return processed
     end
