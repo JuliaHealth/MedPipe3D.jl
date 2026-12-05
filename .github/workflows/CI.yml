@@ -66,5 +66,78 @@ jobs:
       - name: Build package
         uses: julia-actions/julia-buildpkg@v1
 
+      # coverage is on by default in julia-runtest; it writes *.cov files next to the sources
       - name: Run tests
         uses: julia-actions/julia-runtest@v1
+
+      - name: Process coverage
+        uses: julia-actions/julia-processcoverage@v1
+
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@v4
+        with:
+          files: lcov.info
+          token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: false
+
+  # One synthetic dataset through MedImages, MedPipe3D, MedEval3D and MedEye3d, with
+  # spacing, origin, direction and array size checked at every hand-off. It has its own
+  # environment, test/ecosystem/Project.toml, so that Pkg.test() above does not need
+  # MedEye3d's OpenGL dependencies. No window is opened.
+  ecosystem:
+    name: Ecosystem end to end - ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - macos-latest
+    env:
+      # MedImages and MedEye3d use PyCall and Wandb uses PythonCall: one interpreter for all
+      PYTHON: python
+      JULIA_CONDAPKG_BACKEND: 'Null'
+      JULIA_PYTHONCALL_EXE: python
+      # the test trains for two epochs; keep Weights & Biases offline
+      WANDB_MODE: disabled
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Julia
+        uses: julia-actions/setup-julia@v2
+        with:
+          version: '1.11'
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install wandb SimpleITK numpy
+
+      - name: Cache Julia packages
+        uses: julia-actions/cache@v2
+
+      # This checkout of MedPipe3D and the default branches of the three sister packages.
+      # PyCall is built against the Python of this job even when the cache holds a build.
+      - name: Develop the four packages
+        run: |
+          julia --project=test/ecosystem -e '
+            using Pkg
+            Pkg.develop([
+                PackageSpec(path = pwd()),
+                PackageSpec(url = "https://github.com/JuliaHealth/MedImages.jl"),
+                PackageSpec(url = "https://github.com/JuliaHealth/MedEval3D.jl"),
+                PackageSpec(url = "https://github.com/JuliaHealth/MedEye3d.jl"),
+            ])
+            Pkg.instantiate()
+            Pkg.build("PyCall")'
+
+      - name: Run the ecosystem test
+        run: julia --project=test/ecosystem test/ecosystem/runtests.jl
