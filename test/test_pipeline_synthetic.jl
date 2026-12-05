@@ -135,7 +135,6 @@ quiet(f) = redirect_stdout(f, devnull)
                 gpu = PIPE.functional_gpu_device()
                 if gpu === nothing
                     @info "No functional GPU package is loaded; GPU pipeline tests skipped"
-                    @test_skip "no functional GPU backend"
                 else
                     @info "GPU pipeline tests on $(typeof(gpu).name.name)"
                     gcfg = synthetic_config("GPU")

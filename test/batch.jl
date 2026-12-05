@@ -209,9 +209,15 @@ end
         root, cfg_path = _build_fixture(tmp; channel_size = 2, sz = (8, 8, 8))
         save_path      = joinpath(tmp, "output.h5")
 
-        # batch_main calls save_to_hdf5 which we cannot easily mock,
-        # so we only verify it does not error and returns something.
-        @test_nowarn batch_main(root, save_path, cfg_path)
+        # batch_main logs with @info, so the check is on what it returns and writes
+        @test quiet(() -> batch_main(root, save_path, cfg_path)) == save_path
+        @test isfile(save_path)
+        h5open(save_path, "r") do h5
+            @test collect(keys(h5)) == ["patient_01"]
+            @test size(h5["patient_01/images/data"]) == (8, 8, 8, 2)
+            @test size(h5["patient_01/masks/data"]) == (8, 8, 8, 2)
+            @test sort(collect(keys(h5["patient_01/images/metadata"]))) == ["patient_01_1", "patient_01_2"]
+        end
     end
 
     @testset "batch_main errors on missing image folders" begin

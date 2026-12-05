@@ -87,7 +87,6 @@ end
     gpu = MP.functional_gpu_device()
     if gpu === nothing
         @info "No functional GPU package is loaded; GPU parity tests skipped"
-        @test_skip "no functional GPU backend"
     else
         @info "GPU parity tests on $(typeof(gpu).name.name)"
         cpu = MLDataDevices.CPUDevice()
