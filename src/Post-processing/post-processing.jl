@@ -1,24 +1,28 @@
 """
-`largest_connected_components(mask::Array{Int32, 3}, n_lcc::Int)`
-"""
-function largest_connected_components(mask::Array{Int32, 3}, n_lcc::Int)
-	mask_gpu = CuArray(mask)
-	labels_gpu = CUDA.fill(zero(Int32), size(mask))
-	labels_next_gpu = CUDA.fill(zero(Int32), size(mask))
+`largest_connected_components(mask::Array{Int32, 3}, n_lcc::Int; device = select_device(true))`
 
-	dev = get_backend(labels_gpu)
+Label the 26-connected components of `mask` and return the `n_lcc` largest as
+`BitArray`s on the CPU. The labelling kernels run on `device`: by default the
+functional GPU (CUDA or Metal), or the CPU when no GPU package is loaded.
+"""
+function largest_connected_components(mask::Array{Int32, 3}, n_lcc::Int; device = select_device(true))
+	mask_gpu = device(mask)
+	dev = KernelAbstractions.get_backend(mask_gpu)
+	labels_gpu = KernelAbstractions.zeros(dev, Int32, size(mask))
+	labels_next_gpu = KernelAbstractions.zeros(dev, Int32, size(mask))
+
 	ndrange = size(mask)
 
 	# 1. Initialize Labels
 	# We pass only the arrays; the kernel infers dimensions
-	event = initialize_labels_kernel(dev)(mask_gpu, labels_gpu; ndrange = ndrange)
-	!isnothing(event) && wait(event)
+	initialize_labels_kernel(dev)(mask_gpu, labels_gpu; ndrange = ndrange)
+	KernelAbstractions.synchronize(dev)
 
 	# 2. Propagate Labels
 	# Use the largest dimension for worst-case propagation
 	for _ in 1:maximum(ndrange)
-		event = propagate_labels_kernel(dev)(mask_gpu, labels_gpu, labels_next_gpu; ndrange = ndrange)
-		!isnothing(event) && wait(event)
+		propagate_labels_kernel(dev)(mask_gpu, labels_gpu, labels_next_gpu; ndrange = ndrange)
+		KernelAbstractions.synchronize(dev)
 
 		# Swap buffers for the next iteration
 		labels_gpu, labels_next_gpu = labels_next_gpu, labels_gpu

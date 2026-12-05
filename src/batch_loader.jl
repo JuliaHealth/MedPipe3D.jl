@@ -29,9 +29,10 @@ function fetch_and_preprocess_data(group_paths::Vector, h5::HDF5.File, config::D
         images, labels, class_labels = get_batch_with_classes(group_paths, h5, config)
     end
 
-    if get(config["augmentation"], "processing_unit", "CPU") == "GPU"
-        images = CuArray(images)  # Move images to GPU
-        labels = CuArray(labels)
+    dev = processing_device(get(config["augmentation"], "processing_unit", "CPU"))
+    if !(dev isa MLDataDevices.CPUDevice)
+        images = dev(images)  # Move images to the GPU
+        labels = dev(labels)
     end
 
     # Extract unique classes from the metadata
@@ -332,11 +333,12 @@ function get_centered_patch(image, label, center, patch_size)
     pad_beg = Tuple(round.(Int, pad_beg))
     pad_end = Tuple(round.(Int, pad_end))
 
-    # Pad the image and label using MedImages pad_mi
+    # Pad the image and label using MedImages.pad_mi, not the array helper of
+    # the same name in Augmentations/Utils.jl
     image_mi     = medimage_from_array(image)
     label_mi     = medimage_from_array(label)
-    image_padded = pad_mi(image_mi, pad_beg, pad_end, 0, Nearest_neighbour_en)
-    label_padded = pad_mi(label_mi, pad_beg, pad_end, 0, Nearest_neighbour_en)
+    image_padded = MedImages.pad_mi(image_mi, pad_beg, pad_end, 0, Nearest_neighbour_en)
+    label_padded = MedImages.pad_mi(label_mi, pad_beg, pad_end, 0, Nearest_neighbour_en)
 
     # Extract the patch
     image_patch = image_padded.voxel_data[

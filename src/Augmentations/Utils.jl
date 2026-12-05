@@ -134,25 +134,6 @@ end
 Check and convert data for specified backend.
 """
 function backend_check(processing_unit::String, data)
-    if processing_unit == "GPU"
-        return CuArray(data)
-    elseif processing_unit == "AMD"
-        # AMD GPU support would go here
-        return data
-    else
-        return data
-    end
-end
-
-"""
-`get_backend(data)`
-
-Get backend from data.
-"""
-function get_backend(data)
-    if data isa CuArray
-        return CUDABackend()
-    else
-        return CPU()
-    end
+    dev = processing_device(processing_unit)
+    return dev isa MLDataDevices.CPUDevice ? data : dev(data)
 end

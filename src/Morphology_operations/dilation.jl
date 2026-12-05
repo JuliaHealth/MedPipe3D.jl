@@ -48,9 +48,10 @@ end
 
 function dilate!(output, input, struct_element)
 
-    backend = get_backend(input)
+    backend = KernelAbstractions.get_backend(input)
     kernel! = dilate_kernel(backend)
     kernel!(output, input, struct_element, ndrange=size(output))
+    KernelAbstractions.synchronize(backend)
 
     return output
 end
