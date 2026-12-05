@@ -29,9 +29,10 @@ function fetch_and_preprocess_data(group_paths::Vector, h5::HDF5.File, config::D
         images, labels, class_labels = get_batch_with_classes(group_paths, h5, config)
     end
 
-    if get(config["augmentation"], "processing_unit", "CPU") == "GPU"
-        images = CuArray(images)  # Move images to GPU
-        labels = CuArray(labels)
+    dev = processing_device(get(config["augmentation"], "processing_unit", "CPU"))
+    if !(dev isa MLDataDevices.CPUDevice)
+        images = dev(images)  # Move images to the GPU
+        labels = dev(labels)
     end
 
     # Extract unique classes from the metadata
@@ -70,6 +71,14 @@ function get_batch_with_classes(group_paths, h5::HDF5.File, config::Dict)
 		end
 		# Trigger GC after each heavy HDF5 read to prevent RAM spikes
 		GC.gc()
+	end
+
+	# Class labels of the batch: the class groups from the metadata, or [1] for
+	# binary segmentation without a class JSON.
+	if get(config["learning"], "class_JSON_path", false) != false
+		push!(class_labels, get_class_labels(group_paths, h5, config))
+	else
+		class_labels = [1]
 	end
 
 	# Find max dimensions for padding
@@ -135,7 +144,14 @@ function get_patch_batch_with_classes(group_paths::Vector, h5::HDF5.File, config
 		image_data = read(h5[path*"/images/data"])
 		label_data = read(h5[path*"/masks/data"])
 
-		# ... [Class index logic same as above] ...
+		# Multiply the label by the class index when a class JSON is configured
+		if get(config["learning"], "class_JSON_path", false) != false
+			class_idx_name = get_class_labels([path], h5, config)
+			class_idx, _ = split(only(keys(class_idx_name)), "_")
+			class_idx = parse(Int, class_idx)
+			label_data .= label_data .* class_idx
+			push!(class_labels, class_idx)
+		end
 
 		channel_images, channel_labels = [], []
 		for channel in axes(image_data, 4)
@@ -155,6 +171,9 @@ function get_patch_batch_with_classes(group_paths::Vector, h5::HDF5.File, config
 		label_data = nothing
 		GC.gc()
 	end
+
+	# Binary segmentation without a class JSON
+	isempty(class_labels) && (class_labels = [1])
 
 	images_tensor = cat(images..., dims = 5)
 	labels_tensor = cat(labels..., dims = 5)
@@ -332,11 +351,12 @@ function get_centered_patch(image, label, center, patch_size)
     pad_beg = Tuple(round.(Int, pad_beg))
     pad_end = Tuple(round.(Int, pad_end))
 
-    # Pad the image and label using MedImages pad_mi
+    # Pad the image and label using MedImages.pad_mi, not the array helper of
+    # the same name in Augmentations/Utils.jl
     image_mi     = medimage_from_array(image)
     label_mi     = medimage_from_array(label)
-    image_padded = pad_mi(image_mi, pad_beg, pad_end, 0, Nearest_neighbour_en)
-    label_padded = pad_mi(label_mi, pad_beg, pad_end, 0, Nearest_neighbour_en)
+    image_padded = MedImages.pad_mi(image_mi, pad_beg, pad_end, 0, Nearest_neighbour_en)
+    label_padded = MedImages.pad_mi(label_mi, pad_beg, pad_end, 0, Nearest_neighbour_en)
 
     # Extract the patch
     image_patch = image_padded.voxel_data[

@@ -46,6 +46,54 @@ function safe_write_meta(group::HDF5.Group, meta::Dict{String, Any})
 	end
 end
 
+"""
+    save_to_hdf5(images, image_metadata, masks, mask_metadata, save_path, group_names) -> String
+
+Write the tensors `batch_main` assembles to the HDF5 file `save_path` and return
+the path. The layout is the one `main_loop` and `load_images_from_hdf5` read:
+
+```
+/<group_names[n]>/images/data              (X, Y, Z, C)
+/<group_names[n]>/images/metadata/<name>   one attribute group per channel
+/<group_names[n]>/masks/data               (X, Y, Z, C)
+/<group_names[n]>/masks/metadata/<name>
+```
+
+`images` and `masks` are (X, Y, Z, C, N) arrays and `group_names` has one name
+per index of dimension 5. `image_metadata` and `mask_metadata` are the flat
+vectors `assemble_tensor` returns, N blocks of C dictionaries. Each dictionary
+is written with [`safe_write_meta`](@ref) under its `"name"` entry.
+"""
+function save_to_hdf5(images, image_metadata, masks, mask_metadata, save_path::String, group_names)
+	n = size(images, 5)
+	length(group_names) == n ||
+		error("save_to_hdf5: $(length(group_names)) group names for $n volumes.")
+	allunique(group_names) ||
+		error("save_to_hdf5: group names must be unique, got $(group_names).")
+	size(masks, 5) == n ||
+		error("save_to_hdf5: $n image volumes and $(size(masks, 5)) mask volumes.")
+
+	h5open(save_path, "w") do h5
+		for i in 1:n
+			group = create_group(h5, String(group_names[i]))
+			for (kind, tensor, metadata) in (
+				("images", images, image_metadata),
+				("masks", masks, mask_metadata))
+				kind_group = create_group(group, kind)
+				kind_group["data"] = tensor[:, :, :, :, i]
+				meta_group = create_group(kind_group, "metadata")
+				n_channels = size(tensor, 4)
+				for j in 1:n_channels
+					meta = metadata[(i-1)*n_channels+j]
+					safe_write_meta(create_group(meta_group, string(meta["name"])), meta)
+				end
+			end
+		end
+	end
+	@info "Saved $n volumes to $save_path"
+	return save_path
+end
+
 # ────────────────────────────────────────────────────────────
 # HDF5 metadata reading
 # ────────────────────────────────────────────────────────────
@@ -227,13 +275,14 @@ function process_and_save_medimage_test(meta::Dict, pred_data::AbstractArray, h5
 	println("Saving prediction to HDF5...")
 
 	src_path = meta["file_path"]
-	original_img = MedImages.load_image(src_path, "test_patient")
+	original_img = MedImages.load_image(src_path)
+	origin, spacing, direction = final_spatial_metadata(meta, original_img)
 
 	predicted_img = MedImage(
 		pred_data,
-		original_img.origin,
-		original_img.spacing,
-		original_img.direction,
+		origin,
+		spacing,
+		direction,
 		original_img.image_type,
 		original_img.image_subtype,
 		now(),
@@ -257,6 +306,48 @@ function process_and_save_medimage_test(meta::Dict, pred_data::AbstractArray, h5
 
 	return dataset_name
 end
+"""
+    final_spatial_metadata(meta, original_image) -> (origin, spacing, direction)
+
+The geometry of the array stored in the HDF5 file. `batch_main` records it as
+`origin_final`, `spacing_final` and `direction_final` after resampling,
+cropping and padding. A metadata group without these attributes describes data
+on the grid of the source file, so the source image's values are returned.
+"""
+function final_spatial_metadata(meta::Dict, original_image)
+	origin    = Tuple(Float64.(get(meta, "origin_final", original_image.origin)))
+	spacing   = Tuple(Float64.(get(meta, "spacing_final", original_image.spacing)))
+	direction = Tuple(Float64.(get(meta, "direction_final", original_image.direction)))
+	return origin, spacing, direction
+end
+
+"""
+    process_and_save_medimage(meta, data, output_folder, suffix) -> String
+
+Write one channel read from the HDF5 file as a NIfTI file in `output_folder`
+and return its path. The source file named by `meta["file_path"]` is loaded for
+the fields the HDF5 file does not hold (image type, patient and study ids);
+origin, spacing and direction come from [`final_spatial_metadata`](@ref).
+
+The file is named `meta["name"] * suffix * ".nii.gz"`. `batch_main` sets
+`name` to `<patient folder>_<channel index>`, which is unique in a dataset.
+Without it the name of the source file is used.
+"""
+function process_and_save_medimage(meta::Dict, data::AbstractArray,
+	output_folder::String, suffix::String)
+	original_path  = meta["file_path"]
+	original_image = MedImages.load_image(original_path)
+	origin, spacing, direction = final_spatial_metadata(meta, original_image)
+
+	updated = update_voxel_and_spatial_data(original_image, Array(data), origin, spacing, direction)
+
+	stem = string(get(meta, "name", replace(basename(original_path), r"\.nii(\.gz)?$" => "")))
+	output_path = joinpath(output_folder, stem * suffix * ".nii.gz")
+	create_nii_from_medimage(updated, output_path)
+	@info "Saved $output_path"
+	return output_path
+end
+
 """
 Convert every image and mask stored in `hdf5_path` back to NIfTI files in `output_folder`.
 Appends `_image_after` / `_mask_after` to each filename.

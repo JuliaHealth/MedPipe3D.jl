@@ -149,7 +149,7 @@ function load_channel_data(
 
         # Trim to channel_size (already sorted)
         needed_files = image_files[1:channel_size]
-        images       = [load_images(fp)[1] for fp in needed_files]
+        images       = [MedImages.load_image(fp) for fp in needed_files]
 
         metadata = [
             Dict{String, Any}(
@@ -220,24 +220,26 @@ function preprocess_channel_data(
 	end
 
 	# ── Step 2: common spacing ─────────────────────────────────
+	# MedImages.resample_to_spacing, not the placeholder of the same name in
+	# Augmentations/Resample_to_target.jl; it takes the spacing as Float64.
 	if spacing_strategy == "set"
-		target_sp = Tuple(Float32(s) for s in target_spacing_cfg)
+		target_sp = Tuple(Float64(s) for s in target_spacing_cfg)
 		println("  Resampling all $channel_type files to target spacing: $target_sp")
-		imgs_per_channel = map(imgs -> [resample_to_spacing(img, target_sp, interpolator) for img in imgs],
+		imgs_per_channel = map(imgs -> [MedImages.resample_to_spacing(img, target_sp, interpolator) for img in imgs],
 			imgs_per_channel)
 
 	elseif spacing_strategy == "avg"
 		all_sp = [img.spacing for imgs in imgs_per_channel for img in imgs]
-		avg_sp = Tuple(Float32(mean(s)) for s in zip(all_sp...))
+		avg_sp = Tuple(Float64(mean(s)) for s in zip(all_sp...))
 		println("  Resampling all $channel_type files to average spacing: $avg_sp")
-		imgs_per_channel = map(imgs -> [resample_to_spacing(img, avg_sp, interpolator) for img in imgs],
+		imgs_per_channel = map(imgs -> [MedImages.resample_to_spacing(img, avg_sp, interpolator) for img in imgs],
 			imgs_per_channel)
 
 	elseif spacing_strategy == "median"
 		all_sp = [img.spacing for imgs in imgs_per_channel for img in imgs]
-		med_sp = Tuple(Float32(median(getindex.(all_sp, i))) for i in 1:length(all_sp[1]))
+		med_sp = Tuple(Float64(median(getindex.(all_sp, i))) for i in 1:length(all_sp[1]))
 		println("  Resampling all $channel_type files to median spacing: $med_sp")
-		imgs_per_channel = map(imgs -> [resample_to_spacing(img, med_sp, interpolator) for img in imgs],
+		imgs_per_channel = map(imgs -> [MedImages.resample_to_spacing(img, med_sp, interpolator) for img in imgs],
 			imgs_per_channel)
 
 	elseif spacing_strategy in ("none", nothing, false)

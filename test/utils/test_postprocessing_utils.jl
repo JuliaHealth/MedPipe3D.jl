@@ -1,19 +1,13 @@
 using Test
-using CUDA
 
-try
+# runtests.jl includes the sources into Main; a standalone run loads the package
+if !isdefined(@__MODULE__, :largest_connected_components)
     using MedPipe3D
-catch
-    include(joinpath(@__DIR__, "..", "..", "src", "MedPipe3D.jl"))
-    using .MedPipe3D
+    using MedPipe3D: largest_connected_components
 end
 
-@testset "largest_connected_components (GPU post-processing)" begin
-
-    if !CUDA.functional()
-        @info "Skipping largest_connected_components tests: CUDA not functional on this system."
-        return
-    end
+# Runs on the functional GPU (CUDA or Metal) when one is loaded, else on the CPU.
+@testset "largest_connected_components (post-processing)" begin
 
     # Simple 3×3×3 volume with two disjoint components of different sizes
     mask = zeros(Int32, 3, 3, 3)

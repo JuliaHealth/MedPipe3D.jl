@@ -39,8 +39,9 @@ function apply_augmentations(images, config_path::String)
 
             params = entry["params"]
             for c in axes(images, 4)   # channel
-                img_view = view(images, :, :, :, c, b)
-                images[:, :, :, c, b] = apply_augmentation(img_view, aug_name, params)
+                # a copy, not a view: the augmentations accept Array{Float32, 3}
+                img = images[:, :, :, c, b]
+                images[:, :, :, c, b] = apply_augmentation(img, aug_name, params)
             end
         end
     end

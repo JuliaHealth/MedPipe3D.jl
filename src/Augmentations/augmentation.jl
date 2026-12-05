@@ -2,7 +2,7 @@
 include("./Utils.jl")
 include("./Spatial_metadata_change.jl")
 include("./Resample_to_target.jl")
-using Random, Statistics, CUDA, KernelAbstractions, Distributions, Interpolations
+using Random, Statistics, KernelAbstractions, Distributions, Interpolations
 
 
 
@@ -202,73 +202,127 @@ function augment_scaling(
 end
 
 
-# work in progress
+"""
+`elastic_deformation3d(image, strength, interpolator_enum; processing_unit = "CPU", displacement = nothing)`
 
+Move every voxel by a random displacement drawn from `strength * N(0, 1)` per
+axis and resample the image there. Samples that land outside the image are 0.
+
+# Arguments
+- `image`: A `MedImage` or a 3D `Float32` array.
+- `strength`: Standard deviation of the displacement, in voxels.
+- `interpolator_enum`: `:Nearest_neighbour_en`, `:Linear_en` or `:B_spline_en`.
+- `processing_unit`: `"CPU"` or `"GPU"`. Nearest-neighbour and linear sampling
+  run in a KernelAbstractions kernel on either. `:B_spline_en` uses
+  Interpolations.jl and runs on the CPU only.
+- `displacement`: Optional `(dx, dy, dz)` arrays of the image size, to make the
+  deformation reproducible. Drawn with `randn` when omitted.
+"""
 function elastic_deformation3d(
     image::Union{MedImage,Array{Float32, 3}},
-    strength::Float64,
-    interpolator_enum,
+    strength::Real,
+    interpolator_enum;
+    processing_unit::String = "CPU",
+    displacement = nothing,
 )
     img = union_check_input(image)
-    deformed_img = similar(img)
 
-    # Initialize displacement vectors for each image point
-    displacement_x = randn(size(img)...) * strength
-    displacement_y = randn(size(img)...) * strength
-    displacement_z = randn(size(img)...) * strength
+    # Displacement vectors for each image point, in the element type of the
+    # image: Float64 fields would not run on Metal.
+    T = eltype(img)
+    dx, dy, dz = if displacement === nothing
+        ntuple(_ -> randn(T, size(img)...) .* T(strength), 3)
+    else
+        map(d -> convert(Array{T, 3}, d), displacement)
+    end
 
-    # Interpolator selection
-    itp = if interpolator_enum == :Nearest_neighbour_en
-        interpolate(img, BSpline(Constant()))
+    if interpolator_enum == :B_spline_en
+        processing_unit == "CPU" || error("elastic_deformation3d: :B_spline_en runs on the CPU only; use :Linear_en or :Nearest_neighbour_en with processing_unit = \"$processing_unit\".")
+        return union_check_output(image, elastic_deformation_bspline(img, dx, dy, dz))
+    elseif interpolator_enum == :Nearest_neighbour_en
+        is_nearest = true
     elseif interpolator_enum == :Linear_en
-        interpolate(img, BSpline(Linear()))
-    elseif interpolator_enum == :B_spline_en
-        interpolate(img, BSpline(Cubic(Line(OnGrid()))))
+        is_nearest = false
     else
         error("Unknown interpolator type!")
     end
 
-    sx, sy, sz = size(img)
-    event = elastic_deformation_kernel(CPU())(
-        img,
+    img_dev = backend_check(processing_unit, img)
+    dev = KernelAbstractions.get_backend(img_dev)
+    deformed_img = similar(img_dev)
+    elastic_deformation_kernel(dev)(
         deformed_img,
-        displacement_x,
-        displacement_y,
-        displacement_z,
-        sx,
-        sy,
-        sz,
-        itp;
+        img_dev,
+        backend_check(processing_unit, dx),
+        backend_check(processing_unit, dy),
+        backend_check(processing_unit, dz),
+        is_nearest;
         ndrange = size(img),
     )
-    wait(event)
+    KernelAbstractions.synchronize(dev)
 
-    return union_check_output(image, deformed_img)
+    return union_check_output(image, Array(deformed_img))
+end
+
+# Cubic B-spline sampling through Interpolations.jl. The interpolation object
+# is not a bits type, so this path cannot be a GPU kernel.
+function elastic_deformation_bspline(img::Array{T, 3}, dx, dy, dz) where {T}
+    itp = interpolate(img, BSpline(Cubic(Line(OnGrid()))))
+    deformed_img = similar(img)
+    size_x, size_y, size_z = size(img)
+    for I in CartesianIndices(img)
+        new_x = I[1] + dx[I]
+        new_y = I[2] + dy[I]
+        new_z = I[3] + dz[I]
+        if 1 <= new_x <= size_x && 1 <= new_y <= size_y && 1 <= new_z <= size_z
+            deformed_img[I] = itp(new_x, new_y, new_z)
+        else
+            deformed_img[I] = zero(T)
+        end
+    end
+    return deformed_img
 end
 
 @kernel function elastic_deformation_kernel(
-    img,
     deformed_img,
-    displacement_x,
-    displacement_y,
-    displacement_z,
-    size_x,
-    size_y,
-    size_z,
-    itp,
+    @Const(img),
+    @Const(displacement_x),
+    @Const(displacement_y),
+    @Const(displacement_z),
+    is_nearest,
 )
-    x_global, y_global, z_global = @index(Global, Cartesian)
+    I = @index(Global, Cartesian)
+    size_x, size_y, size_z = size(img)
 
-    if 1 <= x_global <= size_x && 1 <= y_global <= size_y && 1 <= z_global <= size_z
-        new_x = x_global + displacement_x[x_global, y_global, z_global]
-        new_y = y_global + displacement_y[x_global, y_global, z_global]
-        new_z = z_global + displacement_z[x_global, y_global, z_global]
+    new_x = I[1] + displacement_x[I]
+    new_y = I[2] + displacement_y[I]
+    new_z = I[3] + displacement_z[I]
 
-        if 1 <= new_x <= size_x && 1 <= new_y <= size_y && 1 <= new_z <= size_z
-            deformed_img[x_global, y_global, z_global] = itp(new_x, new_y, new_z)
+    if 1 <= new_x <= size_x && 1 <= new_y <= size_y && 1 <= new_z <= size_z
+        if is_nearest
+            @inbounds deformed_img[I] = img[round(Int, new_x), round(Int, new_y), round(Int, new_z)]
         else
-            deformed_img[x_global, y_global, z_global] = 0
+            x0 = floor(Int, new_x)
+            y0 = floor(Int, new_y)
+            z0 = floor(Int, new_z)
+            x1 = min(x0 + 1, size_x)
+            y1 = min(y0 + 1, size_y)
+            z1 = min(z0 + 1, size_z)
+            xd = new_x - x0
+            yd = new_y - y0
+            zd = new_z - z0
+            @inbounds deformed_img[I] =
+                (1 - zd) * (
+                    (1 - yd) * (img[x0, y0, z0] * (1 - xd) + img[x1, y0, z0] * xd) +
+                    yd * (img[x0, y1, z0] * (1 - xd) + img[x1, y1, z0] * xd)
+                ) +
+                zd * (
+                    (1 - yd) * (img[x0, y0, z1] * (1 - xd) + img[x1, y0, z1] * xd) +
+                    yd * (img[x0, y1, z1] * (1 - xd) + img[x1, y1, z1] * xd)
+                )
         end
+    else
+        @inbounds deformed_img[I] = 0
     end
 end
 
@@ -315,16 +369,9 @@ function augment_gaussian_blur(image, sigma, shape, kernel_size, processing_unit
     result = backend_check(processing_unit, result)          # Check and convert result storage for the specified backend.
     
 
-    # Check and convert the processing unit for the specified backend.
-    if processing_unit == "GPU"
-        dev = get_backend(padded_im)
-    elseif processing_unit == "CPU"
-        dev = CPU()
-    elseif processing_unit == "AMD"
-        dev = get_backend(padded_im)
-    else    
-        error("Invalid processing unit. Choose 'CPU', 'GPU', or 'AMD'.")
-    end
+    # backend_check has moved the arrays (and rejected an unknown processing
+    # unit), so the backend is wherever they are now.
+    dev = KernelAbstractions.get_backend(padded_im)
 
     # Apply the convolution using the appropriate backend and shape of the kernel.
     if shape == "2D"
@@ -338,6 +385,7 @@ function augment_gaussian_blur(image, sigma, shape, kernel_size, processing_unit
     ndrange = ndrange
 )
     end    
+    KernelAbstractions.synchronize(dev)
     result = Array(result)  # Convert the result to an array if needed.
 
     # Remove the padding from the result.
@@ -396,7 +444,8 @@ Kernel function for `augment_gaussian_blur`.
     iz_start = max(pad_z, z - pad_z)
     iz_end = min(img_z, z + pad_z)
 
-    value = 0.0
+    # accumulate in the element type of the inputs: Metal has no Float64
+    value = zero(promote_type(eltype(im), eltype(kernel)))
     for ix = ix_start:ix_end
         for iy = iy_start:iy_end
             for iz = iz_start:iz_end
@@ -436,7 +485,8 @@ Kernel function for `augment_gaussian_blur`.
     iz_start = max(pad_z, z - pad_z)
     iz_end = min(img_z, z + pad_z)
 
-    value = 0.0
+    # accumulate in the element type of the inputs: Metal has no Float64
+    value = zero(promote_type(eltype(im), eltype(kernel)))
     for ix = ix_start:ix_end
         for iy = iy_start:iy_end
             for iz = iz_start:iz_end

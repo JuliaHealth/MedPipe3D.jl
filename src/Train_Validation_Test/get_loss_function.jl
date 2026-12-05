@@ -35,7 +35,9 @@ Applies a sigmoid to predictions to keep them in [0, 1].
 """
 function dice_loss(y_pred, y_true; eps = 1f-6)
     y_prob = 1 ./ (1 .+ exp.(-y_pred))
-    y_true_f = float.(y_true)
+    # the element type of the prediction: `float.` gives Float64 for integer
+    # labels, and Metal has no Float64
+    y_true_f = eltype(y_prob).(y_true)
     eps_t = convert(eltype(y_prob), eps)
 
     # If there is a channel dimension, compute mean Dice across channels

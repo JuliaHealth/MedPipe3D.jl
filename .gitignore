@@ -4,3 +4,12 @@ Manifest.toml
 /dataset
 .vscode
 *.jld2
+# coverage
+*.cov
+lcov.info
+
+# documentation build
+docs/build/
+docs/node_modules/
+docs/Manifest.toml
+docs/.documenter/

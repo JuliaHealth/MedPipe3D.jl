@@ -197,7 +197,11 @@ based on validation performance to prevent overfitting.
 function epoch_loop(num_epochs, group_paths_train, group_paths_val, h5, model, tstate,
 	config, loss_function, num_classes)
 
-    get(config["model"], "early_stopping", false) ?
+    # A plain Bool, or the nested dict create_config writes; train_epoch reads both.
+    _es_val        = get(config["model"], "early_stopping", false)
+    early_stopping = isa(_es_val, Dict) ? get(_es_val, "enabled", false) : _es_val
+
+    early_stopping ?
         early_stopping_dict = Dict(
             "best_metric" => Inf,
             "patience_counter" => 0,
@@ -206,7 +210,7 @@ function epoch_loop(num_epochs, group_paths_train, group_paths_val, h5, model, t
 
     for epoch in 1:num_epochs
         # Training
-        if get(config["model"], "early_stopping", false)
+        if early_stopping
             println(
                 "..................Starting epoch $epoch with early stopping ........................",
             )

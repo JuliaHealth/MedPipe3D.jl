@@ -4,6 +4,9 @@ module MedPipe3D
 
 include("dependencies.jl")
 
+# Device selection (CPU, CUDA, Metal)
+include("device.jl")
+
 # Utilities (uses HDF5, Statistics, JSON — loaded inside the included files)
 include("utils/utils.jl")
 

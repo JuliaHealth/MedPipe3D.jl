@@ -13,8 +13,8 @@ Initializes the training state, which includes the random number generator, mode
 """
 function initialize_train_state(rng, model, optimizer; use_gpu::Bool = false)
 	ps, st = Lux.setup(rng, model)
-	if use_gpu && CUDA.functional()
-		dev = MLDataDevices.CUDADevice()
+	dev = select_device(use_gpu)
+	if !(dev isa MLDataDevices.CPUDevice)
 		ps, st = (ps, st) |> dev
 	end
 	tstate = Lux.Training.TrainState(model, ps, st, optimizer)

@@ -1,0 +1,77 @@
+name: Documenter
+
+on:
+  push:
+    branches:
+      - master
+    tags: ['*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write      # deploydocs pushes the built site to the gh-pages branch
+  pull-requests: read
+  statuses: write
+
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  docs:
+    name: Build and deploy documentation
+    runs-on: ubuntu-latest
+    env:
+      # MedImages uses PyCall and Wandb uses PythonCall: one interpreter for both
+      PYTHON: python
+      JULIA_CONDAPKG_BACKEND: 'Null'
+      JULIA_PYTHONCALL_EXE: python
+      # the tutorial trains a model during the build; keep Weights & Biases offline
+      WANDB_MODE: disabled
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # DocumenterVitepress reads the git history for "last updated"
+
+      - name: Setup Julia
+        uses: julia-actions/setup-julia@v2
+        with:
+          version: '1.11'
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install wandb SimpleITK numpy
+
+      - name: Cache Julia packages
+        uses: julia-actions/cache@v2
+
+      # MedImages comes from its main branch, as in CI.yml. MedEval3D comes from its
+      # master branch: the ecosystem example scores a mask with it.
+      - name: Install documentation dependencies
+        run: |
+          julia --project=docs -e '
+            using Pkg
+            Pkg.develop([
+                PackageSpec(path = pwd()),
+                PackageSpec(url = "https://github.com/JuliaHealth/MedImages.jl"),
+                PackageSpec(url = "https://github.com/JuliaHealth/MedEval3D.jl"),
+            ])
+            Pkg.instantiate()'
+
+      # make.jl runs the tutorial, the ecosystem example and the how-to examples, builds the Vitepress site
+      # with the npm packages pinned in docs/package-lock.json, and deploys it:
+      # pushes to master go to dev/, tags to a versioned folder, pull requests from
+      # branches of this repository to previews/PR<number>/.
+      - name: Build and deploy
+        run: julia --project=docs docs/make.jl
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DOCUMENTER_KEY: ${{ secrets.DOCUMENTER_KEY }}

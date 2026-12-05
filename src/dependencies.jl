@@ -7,11 +7,12 @@ using HDF5
 using JSON
 using Statistics
 using Zygote
-using CUDA
 using KernelAbstractions
-using Lux, LuxCUDA
+using Lux
 using Random, Optimisers
 using ADTypes
 using ComputerVisionMetrics
 using MLDataDevices
-# CUDA.allowscalar(true)
+# save_model calls JLD2.jldsave and Dates.now
+using JLD2
+using Dates
