@@ -6,6 +6,7 @@ using JLD2
 # dependencies.jl first: it loads Wandb (PythonCall) before MedImages (PyCall)
 include("../src/dependencies.jl")
 using MedImages
+include("../src/device.jl")
 include("../src/utils/model_utils.jl")
 include("../src/Configuration/configuration.jl")
 include("../src/utils/img_utils.jl")
@@ -30,6 +31,10 @@ include("../src/Batching_channeling/batching_channeling.jl")
 
 
 
+# Loads Metal.jl on Apple Silicon or CUDA.jl next to an NVIDIA driver; at top
+# level so that the packages are callable inside the testsets.
+include("backend_tests/gpu_backends.jl")
+
 @testset "MedPipe3D Tests" begin
 
     # include("test_dataset_to_hdf5.jl")
@@ -42,5 +47,7 @@ include("../src/Batching_channeling/batching_channeling.jl")
     include("utils/test_batching_channeling.jl")
     include("utils/test_training_utils.jl")
     include("utils/test_postprocessing_utils.jl")
+    include("backend_tests/test_backend_parity.jl")
     include("test_config.jl")
+    include("test_pipeline_synthetic.jl")
 end

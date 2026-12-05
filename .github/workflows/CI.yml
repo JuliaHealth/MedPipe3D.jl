@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Julia ${{ matrix.julia-version }} - ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        julia-version:
+          - '1.11'
+        os:
+          - ubuntu-latest
+          # Apple Silicon. Metal.jl is added below, and the CPU-versus-Metal tests
+          # run when Metal.functional() is true on the runner; otherwise
+          # test/backend_tests/gpu_backends.jl logs a skip.
+          - macos-latest
+    env:
+      # MedImages uses PyCall and Wandb uses PythonCall: one interpreter for both
+      PYTHON: python
+      JULIA_CONDAPKG_BACKEND: 'Null'
+      JULIA_PYTHONCALL_EXE: python
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Julia
+        uses: julia-actions/setup-julia@v2
+        with:
+          version: ${{ matrix.julia-version }}
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install wandb SimpleITK numpy
+
+      - name: Cache Julia packages
+        uses: julia-actions/cache@v2
+
+      # MedImages comes from its main branch: its Metal support is not in the
+      # registered 0.1.0.
+      # Metal.jl is resolved together with it, before any package is loaded.
+      - name: Use MedImages main, add Metal on macOS
+        run: julia --project -e 'using Pkg; Pkg.develop(url="https://github.com/JuliaHealth/MedImages.jl"); Sys.isapple() && Pkg.add("Metal")'
+
+      - name: Build package
+        uses: julia-actions/julia-buildpkg@v1
+
+      - name: Run tests
+        uses: julia-actions/julia-runtest@v1

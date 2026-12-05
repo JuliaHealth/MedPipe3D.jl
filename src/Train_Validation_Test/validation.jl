@@ -91,8 +91,11 @@ Calculates evaluation metrics for predictions against true labels.
 - `Dict{Int, Float64}` mapping class index (0-based) to metric value.
 """
 function evaluate_metric(y_pred, labels, metric_type, threshold = 0.5)
-    y_pred_gpu = y_pred isa CuArray ? y_pred : CuArray(y_pred)
-    labels_gpu = labels isa CuArray ? labels : CuArray(labels)
+    # Compute where the prediction lives; bring the labels to the same device.
+    y_pred_gpu = y_pred
+    labels_gpu = MLDataDevices.get_device(y_pred)(labels)
+    # a Float64 threshold would promote a Float32 comparison, and Metal has no Float64
+    threshold  = convert(float(eltype(y_pred)), threshold)
     results    = Dict{Int, Float64}()
 
     if metric_type == "dice"
