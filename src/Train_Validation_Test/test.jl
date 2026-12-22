@@ -142,22 +142,8 @@ function evaluate_patches(test_data, test_label, tstate, model, config, axis = (
 			# Apply optional post-processing to the MEAN prediction (std remains an uncertainty map)
 			if get(config["learning"], "largest_connected_component", false)
 				n_lcc = get(config["learning"], "n_lcc", 1)
-				W, H, D, C_out, B = size(y_mean)
-				y_pred_lcc = zeros(Float32, W, H, D, C_out, B)
-
-				for b in 1:B
-					for c in 1:C_out
-						binary_mask = Array{Int32}(
-							Array(y_mean[:, :, :, c, b]) .>= 0.5f0,
-						)
-						components = largest_connected_components(binary_mask, n_lcc)
-						if !isempty(components)
-							combined = reduce((a, b_) -> a .| b_, components)
-							y_pred_lcc[:, :, :, c, b] = Float32.(combined)
-						end
-					end
-				end
-				y_mean = y_pred_lcc
+				threshold = get(config["learning"], "lcc_threshold", 0.5f0)
+				y_mean = apply_largest_connected_components(y_mean, threshold, n_lcc)
 			end
 
 			# 3. EVALUATE ON HOST CPU: Compare against the CPU label
@@ -344,23 +330,9 @@ function process_results_test(results, test_metrics, labels, config)
 	# context of the full reconstructed volume is available.
 	if get(config["learning"], "largest_connected_component", false)
 		n_lcc = get(config["learning"], "n_lcc", 1)
-		W, H, D, C_out, B = size(y_pred)
-		y_pred_lcc = zeros(Float32, W, H, D, C_out, B)
-
-		for b in 1:B
-			for c in 1:C_out
-				binary_mask = Array{Int32}(
-					Array(y_pred[:, :, :, c, b]) .>= 0.5f0,
-				)
-				components = largest_connected_components(binary_mask, n_lcc)
-				if !isempty(components)
-					combined = reduce((a, b_) -> a .| b_, components)
-					y_pred_lcc[:, :, :, c, b] = Float32.(combined)
-				end
-			end
-		end
-		y_pred = y_pred_lcc
-		println("Applied largest_connected_components (n_lcc=$n_lcc) to averaged prediction.")
+		threshold = get(config["learning"], "lcc_threshold", 0.5f0)
+		y_pred = apply_largest_connected_components(y_pred, threshold, n_lcc)
+		println("Applied largest_connected_components (n_lcc=$n_lcc, threshold=$threshold) to averaged prediction.")
 	end
 
 	# Recompute metric on the final (possibly LCC-filtered) averaged prediction

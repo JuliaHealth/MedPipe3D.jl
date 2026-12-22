@@ -41,6 +41,7 @@ include("Post-processing/post-processing.jl")
 # Batching / channeling
 include("Batching_channeling/batching_channeling.jl")
 
-export main_loop, batch_main, print_hdf5_contents
+export main_loop, batch_main, print_hdf5_contents,
+       largest_connected_components, apply_largest_connected_components
 
 end # module MedPipe3D
